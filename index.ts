@@ -157,7 +157,7 @@ function renderThemed(report: Report, theme: ExtensionCommandContext["ui"]["them
 			const color = palette[(b.rank - 1) % palette.length];
 			const filled = b.bar > 0 ? Math.max(1, Math.round(b.bar * barW)) : 0;
 			out.push(
-				` ${dim(padLeft(String(b.rank), 2))}  ${theme.fg(color, "●")} ${padRight(clip(b.model, modelW), modelW)} ${dim(padRight(clip(b.tag, tagW), tagW))}  ${theme.fg(color, padRight("█".repeat(filled), barW))}  ${padLeft(b.total, tokW)}  ${muted(padLeft(b.share, shareW))}  ${theme.fg(hitColor(b.hitLevel), padLeft(b.hit, hitW))}${dim(" ›")}`,
+				` ${dim(padLeft(String(b.rank), 2))}  ${theme.fg(color, "●")} ${padRight(clip(b.model, modelW), modelW)} ${dim(padRight(clip(b.tag, tagW), tagW))}  ${theme.fg(color, padRight("█".repeat(filled), barW))}  ${padLeft(b.total, tokW)}  ${muted(padLeft(b.share, shareW))}  ${theme.fg(hitColor(b.hitLevel), padLeft(b.hit, hitW))}`,
 			);
 		}
 	}
