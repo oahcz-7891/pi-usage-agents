@@ -1,10 +1,11 @@
 /**
- * /usage-agents — 统计本机 pi / opencode / qoder 的 token 消耗（按 agent 分组）。
+ * /usage-agents — 统计本机 pi / opencode / qoder / codex 的 token 消耗（按 agent 分组）。
  *
  * 数据来源：
  *   pi        ~/.pi/agent/sessions/**\/*.jsonl（含子代理会话；provider 取消息自带字段）
  *   opencode  ~/.local/share/opencode/opencode.db（session_message；providerID 对照 opencode.jsonc）
  *   qoder     ~/.qoder{,-cn}/projects/**\/*.jsonl（customProviderId 对照 settings.json baseUrl）
+ *   codex     ~/.codex/sessions/**\/*.jsonl（token_usage_record / token_count；model_provider 对照 config.toml）
  *
  * 用法：
  *   /usage-agents                        今天（首屏 all 所有供应商汇总）
@@ -225,13 +226,13 @@ async function showReport(args: string, ctx: ExtensionCommandContext): Promise<v
 
 export default function usageAgentsExtension(pi: ExtensionAPI) {
 	pi.registerCommand("usage-agents", {
-		description: "token 消耗报告（pi / opencode / qoder，首屏 all 汇总，可切换供应商）",
+		description: "token 消耗报告（pi / opencode / qoder / codex，首屏 all 汇总，可切换供应商）",
 		getArgumentCompletions: (prefix: string) => {
 			const options = [
 				...RANGE_WORDS.map((w) => ({ value: w, label: w === "week" || w === "month" ? `${w}  (${parseRange(w).label})` : w })),
 				...[
 					"verbose",
-					"agent=pi,opencode,qoder",
+					"agent=pi,opencode,qoder,codex",
 					"provider=all",
 					"provider=moma",
 					"provider=opencode-go",

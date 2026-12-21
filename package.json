@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "pi extension: /usage-agents — pi / opencode / qoder 的 token 消耗报告，首屏所有供应商汇总，可切换供应商，支持 session 范围",
+  "description": "pi extension: /usage-agents — pi / opencode / qoder / codex 的 token 消耗报告，首屏所有供应商汇总，可切换供应商，支持 session 范围",
   "keywords": [
     "pi-package",
     "pi-extension",

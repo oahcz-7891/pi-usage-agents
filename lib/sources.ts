@@ -1,5 +1,5 @@
 /**
- * 三个本地 agent 的数据源，收集每次模型调用并归到统一供应商（provider）名下：
+ * 四个本地 agent 的数据源，收集每次模型调用并归到统一供应商（provider）名下：
  *
  * - pi：`~/.pi/agent/sessions/**\/*.jsonl`，assistant 消息自带 `provider`；
  *   续聊/派生会复制旧消息，按 message.id 去重；`subagent-artifacts/` 是子会话副本，
@@ -10,6 +10,10 @@
  * - qoder：`~/.qoder{,-cn}/projects/**\/*.jsonl`，`customProviderId` 到
  *   `<home>/settings.json` 的 providers[].baseUrl 查 endpoint 归一供应商；
  *   同一条响应多行（thinking/text）按 message.id 合并，usage 为 0 的跳过。
+ * - codex：`~/.codex/sessions/**\/*.jsonl`（含子代理会话），`token_usage_record` 是
+ *   每次响应的 usage（旧文件只有 `token_count` 事件时用其 last_token_usage）；
+ *   model 取记录自带字段，缺省用 turn_context / thread_settings_applied 的当前模型；
+ *   model_provider 对照 `~/.codex/config.toml` 的 [model_providers.*] base_url 归一。
  */
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -439,4 +443,122 @@ export const qoderSource: AgentSource = {
 	},
 };
 
-export const SOURCES: AgentSource[] = [piSource, opencodeSource, qoderSource];
+// ---------------------------------------------------------------------------
+// codex — `~/.codex/sessions/**\/*.jsonl`
+// ---------------------------------------------------------------------------
+/** config.toml 的 [model_providers.<id>] base_url → 统一供应商名。 */
+function codexProviderMap(): Map<string, string> {
+	const out = new Map<string, string>();
+	let text: string;
+	try {
+		text = fs.readFileSync(path.join(HOME, ".codex", "config.toml"), "utf8");
+	} catch {
+		return out;
+	}
+	let cur: string | undefined;
+	for (const line of text.split(/\r?\n/)) {
+		const sec = /^\s*\[model_providers\.([^\]]+)\]\s*$/.exec(line);
+		if (sec) {
+			cur = sec[1].trim().replace(/^["']|["']$/g, "");
+			continue;
+		}
+		if (/^\s*\[/.test(line)) {
+			cur = undefined;
+			continue;
+		}
+		if (!cur) continue;
+		const m = /^\s*base_url\s*=\s*["']([^"']+)["']/.exec(line);
+		if (m) out.set(cur.toLowerCase(), canonicalProvider(cur, m[1]));
+	}
+	return out;
+}
+
+export const codexSource: AgentSource = {
+	id: "codex",
+	async scan(range: Range): Promise<SourceResult> {
+		const base = path.join(HOME, ".codex");
+		const files = [
+			...walkFiles(path.join(base, "sessions"), (p) => p.endsWith(".jsonl"), range.start),
+			...walkFiles(path.join(base, "archived_sessions"), (p) => p.endsWith(".jsonl"), range.start),
+		];
+		const providerMap = codexProviderMap();
+		const seen = new Set<string>();
+		const usage: Usage[] = [];
+		const hitFiles = new Set<string>();
+		for (const file of files) {
+			const events: any[] = [];
+			forEachLine(file, (o) => events.push(o));
+			if (events.length === 0) continue;
+			// 新版本每个响应一条 token_usage_record；旧文件只有 token_count 事件的 last_token_usage
+			const useRecords = events.some((e) => e?.type === "token_usage_record");
+			const turnModels = new Map<string, string>();
+			let currentModel = "";
+			let provider = "";
+			for (const o of events) {
+				const p = o?.payload ?? {};
+				if (o?.type === "session_meta") {
+					if (p.model_provider) provider = String(p.model_provider);
+					continue;
+				}
+				if (o?.type === "turn_context") {
+					if (p.model) {
+						currentModel = String(p.model);
+						if (p.turn_id) turnModels.set(String(p.turn_id), currentModel);
+					}
+					continue;
+				}
+				if (o?.type === "event_msg" && p.type === "thread_settings_applied") {
+					const ts = p.thread_settings ?? {};
+					if (ts.model) currentModel = String(ts.model);
+					if (ts.model_provider_id) provider = String(ts.model_provider_id);
+					continue;
+				}
+				let u: any;
+				let model = "";
+				let id = "";
+				if (useRecords) {
+					if (o?.type !== "token_usage_record") continue;
+					u = p.usage;
+					model = String(p.model ?? turnModels.get(String(p.turn_id ?? "")) ?? currentModel);
+					id = String(p.response_id ?? "");
+				} else {
+					if (!(o?.type === "event_msg" && p.type === "token_count")) continue;
+					u = p.info?.last_token_usage;
+					model = currentModel;
+				}
+				if (!u) continue;
+				const ts = Date.parse(o?.timestamp ?? "");
+				if (!Number.isFinite(ts) || ts < range.start || ts >= range.end) continue;
+				if (id) {
+					if (seen.has(id)) continue;
+					seen.add(id);
+				}
+				const totalInput = u.input_tokens ?? 0;
+				const cached = u.cached_input_tokens ?? 0;
+				if (totalInput + (u.output_tokens ?? 0) === 0) continue;
+				const key = String(provider ?? "").toLowerCase();
+				usage.push({
+					t: ts,
+					agent: "codex",
+					provider: providerMap.get(key) ?? canonicalProvider(provider),
+					model: model || "unknown",
+					// codex 的 input_tokens 含 cached，拆开记避免 total 重复计入
+					input: Math.max(0, totalInput - cached),
+					// reasoning_output_tokens 已含在 output_tokens 内
+					output: u.output_tokens ?? 0,
+					cacheRead: cached,
+					cacheWrite: u.cache_write_input_tokens ?? 0,
+				});
+				hitFiles.add(file);
+			}
+		}
+		const notes: string[] = [];
+		if (usage.length > 0)
+			notes.push(
+				"codex: 按 token_usage_record 逐次响应统计（旧文件退回 token_count 的 last_token_usage）；input = input_tokens − cached_input_tokens，reasoning 已含在 output 内；model_provider 对照 config.toml 的 base_url 归一",
+			);
+		return ok(usage, notes, hitFiles.size);
+	},
+};
+
+export const SOURCES: AgentSource[] = [piSource, opencodeSource, qoderSource, codexSource];

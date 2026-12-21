@@ -1,6 +1,6 @@
 # pi-usage-agents
 
-pi 扩展：`/usage-agents` — 统计本机 **pi / opencode / qoder** 的 token 消耗，按 agent 分组。
+pi 扩展：`/usage-agents` — 统计本机 **pi / opencode / qoder / codex** 的 token 消耗，按 agent 分组。
 
 ## 用法
 
@@ -27,9 +27,10 @@ all 汇总里同一模型来自多个供应商时，模型名后标 `[provider]`
 | pi | `~/.pi/agent/sessions/**/*.jsonl`（含子代理会话；`subagent-artifacts` 副本跳过，按 `message.id` 去重） | 消息自带 `provider` 字段归一 |
 | opencode | `~/.local/share/opencode/opencode.db` 的 `session_message`（复制 db+wal+shm 后只读打开） | `model.providerID` 对照 `~/.config/opencode/opencode.jsonc` 的 baseURL 归一 |
 | qoder | `~/.qoder{,-cn}/projects/**/*.jsonl`（按 `message.id` 合并多行） | `customProviderId` 对照 `<home>/settings.json` 的 `providers[].baseUrl` 归一 |
+| codex | `~/.codex/sessions/**/*.jsonl`（含子代理会话；`token_usage_record` 逐次响应，旧文件退回 `token_count` 的 `last_token_usage`） | `model_provider` 对照 `~/.codex/config.toml` 的 `[model_providers.*]` base_url 归一 |
 
 供应商名按 baseUrl 归一：`moma.cmecloud.cn` → `moma`，`opencode.ai/zen/go` → `opencode-go`，`api.deepseek.com` → `deepseek`，其余取 host 或原 provider id。
 
-session 范围只扫当前 pi 会话文件及其子代理会话目录 `<sessionFile 所在目录>/<sessionId>/`（不含 opencode/qoder）。
+session 范围只扫当前 pi 会话文件及其子代理会话目录 `<sessionFile 所在目录>/<sessionId>/`（不含 opencode/qoder/codex）。
 
-统计口径：`input / output / cacheRead / cacheWrite / total`；opencode 的 reasoning 并入 output，pi 的 reasoning 已含在 output 中。不含费用。
+统计口径：`input / output / cacheRead / cacheWrite / total`；opencode 的 reasoning 并入 output，pi / codex 的 reasoning 已含在 output 中；codex 的 `input_tokens` 含缓存，记为 `input = input_tokens − cached_input_tokens` 与其余 agent 一致。不含费用。
