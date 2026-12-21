@@ -20,7 +20,7 @@
  */
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { matchesKey, Text, truncateToWidth } from "@earendil-works/pi-tui";
-import { ALL_PROVIDERS, buildReport, buildProviderReports, displayLines, fmtTokens, formatPlain } from "./lib/report.ts";
+import { ALL_PROVIDERS, buildReport, buildProviderReports, buildReportView, formatPlain } from "./lib/report.ts";
 import type { ProviderInfo, Report } from "./lib/report.ts";
 import { isRangeWord, parseRange, RANGE_WORDS } from "./lib/range.ts";
 import { SOURCES } from "./lib/sources.ts";
@@ -68,34 +68,102 @@ export function parseArgs(args: string): ParsedArgs {
 	return out;
 }
 
+function padRight(s: string, w: number): string {
+	return s.length >= w ? s : s + " ".repeat(w - s.length);
+}
+
+function padLeft(s: string, w: number): string {
+	return s.length >= w ? s : " ".repeat(w - s.length) + s;
+}
+
+function clip(s: string, w: number): string {
+	return s.length <= w ? s : s.slice(0, Math.max(0, w - 1)) + "…";
+}
+
+/** 版式同 mockups/usage-detail.html：头的统计条 + Providers + Tokens by type + Breakdown。 */
 function renderThemed(report: Report, theme: ExtensionCommandContext["ui"]["theme"], verbose: boolean): string[] {
+	const v = buildReportView(report, { verbose });
 	const out: string[] = [];
-	for (const line of displayLines(report, { verbose })) {
-		switch (line.kind) {
-			case "title":
-				out.push(theme.fg("accent", theme.bold(line.text)));
-				break;
-			case "header": {
-				const label = theme.fg("dim", ` ${String(line.label).padEnd(18)} `);
-				out.push(label + theme.fg("accent", String(line.detail)));
-				break;
-			}
-			case "section":
-				out.push(theme.fg("muted", line.text));
-				break;
-			case "row":
-				out.push(`   ${theme.fg("accent", theme.bold(String(line.label)))} ${theme.fg("muted", String(line.detail))}`);
-				break;
-			case "subrow":
-				out.push(`       ${theme.fg("accent", String(line.label))}  ${theme.fg("muted", String(line.detail))}`);
-				break;
-			case "footer":
-				out.push(theme.fg("dim", line.text));
-				break;
-			default:
-				out.push(theme.fg("dim", line.text));
+	const dim = (s: string) => theme.fg("dim", s);
+	const muted = (s: string) => theme.fg("muted", s);
+	const hitColor = (level: "good" | "mid" | "low") => (level === "good" ? "success" : level === "mid" ? "warning" : "error");
+	const palette: Array<"accent" | "success" | "warning" | "error" | "muted"> = ["accent", "success", "warning", "error", "muted"];
+
+	out.push(theme.fg("accent", theme.bold(v.title)));
+	out.push("");
+	out.push(` ${theme.fg("accent", theme.bold(v.headBig))}   ${muted(v.headMeta)}`);
+	out.push("");
+
+	// 统计条
+	const labels = v.stats.map((s) => s.label.toUpperCase());
+	const values = v.stats.map((s) => s.value);
+	const colW = labels.map((l, i) => Math.max(l.length, values[i].length) + 3);
+	out.push(" " + labels.map((l, i) => dim(padRight(l, colW[i]))).join("").trimEnd());
+	out.push(" " + values.map((val, i) => (i === 0 ? theme.fg("accent", padRight(val, colW[i])) : padRight(val, colW[i]))).join("").trimEnd());
+	out.push("");
+
+	// Providers
+	if (v.providers.length > 0) {
+		out.push(" " + theme.fg("muted", theme.bold("Providers")));
+		const idW = Math.max(14, ...v.providers.map((p) => p.id.length));
+		const tokW = Math.max(8, ...v.providers.map((p) => p.total.length));
+		const shareW = Math.max(6, ...v.providers.map((p) => p.share.length));
+		out.push(`   ${dim(padRight("PROVIDER", idW))}  ${dim(padLeft("TOKENS", tokW))}  ${dim(padLeft("SHARE", shareW))}  ${dim(padLeft("CACHE", 6))}`);
+		for (const p of v.providers) {
+			const prefix = p.active ? theme.fg("accent", theme.bold("▸")) : " ";
+			const name = p.active ? theme.fg("accent", theme.bold(padRight(p.id, idW))) : muted(padRight(p.id, idW));
+			const hit = theme.fg(hitColor(p.hitLevel), padLeft(p.hit, 6));
+			out.push(` ${prefix} ${name}  ${padLeft(p.total, tokW)}  ${muted(padLeft(p.share, shareW))}  ${hit}`);
+		}
+		out.push("");
+	}
+
+	// Tokens by type
+	const BAR = 44;
+	const segColor: Record<string, "accent" | "success" | "warning" | "muted"> = {
+		input: "accent",
+		cacheRead: "success",
+		cacheWrite: "warning",
+		output: "muted",
+	};
+	const segChars = v.types.map((t) => Math.round(t.share * BAR));
+	const diff = BAR - segChars.reduce((a, b) => a + b, 0);
+	if (diff !== 0 && segChars.some((n) => n > 0)) {
+		const i = segChars.indexOf(Math.max(...segChars));
+		segChars[i] = Math.max(0, segChars[i] + diff);
+	}
+	out.push(" " + theme.fg("muted", theme.bold("Tokens by type")));
+	out.push(" " + v.types.map((t, i) => theme.fg(segColor[t.kind] ?? "muted", "█".repeat(Math.max(0, segChars[i])))).join(""));
+	out.push(
+		" " + v.types.map((t) => `${theme.fg(segColor[t.kind] ?? "muted", "—")} ${muted(t.label)} ${t.value}`).join("   "),
+	);
+	out.push("");
+
+	// Breakdown
+	out.push(" " + theme.fg("muted", theme.bold("Breakdown")) + dim(" · by model"));
+	if (v.empty) {
+		out.push(dim(`   (no ${report.provider === ALL_PROVIDERS ? "" : report.provider + " "}usage found)`));
+	} else {
+		const modelW = Math.min(28, Math.max(12, ...v.breakdown.map((b) => b.model.length)));
+		const tagW = Math.min(22, Math.max(6, ...v.breakdown.map((b) => b.tag.length)));
+		const tokW = Math.max(8, ...v.breakdown.map((b) => b.total.length));
+		const shareW = Math.max(5, ...v.breakdown.map((b) => b.share.length));
+		const hitW = 6;
+		const barW = 12;
+		out.push(
+			` ${dim(padLeft("#", 2))}  ${dim(padRight("MODEL", modelW))} ${dim(padRight("", tagW))}  ${padRight("", barW)}  ${dim(padLeft("TOKENS", tokW))}  ${dim(padLeft("SHARE", shareW))}  ${dim(padLeft("CACHE", hitW))}`,
+		);
+		for (const b of v.breakdown) {
+			const color = palette[(b.rank - 1) % palette.length];
+			const filled = b.bar > 0 ? Math.max(1, Math.round(b.bar * barW)) : 0;
+			out.push(
+				` ${dim(padLeft(String(b.rank), 2))}  ${theme.fg(color, "●")} ${padRight(clip(b.model, modelW), modelW)} ${dim(padRight(clip(b.tag, tagW), tagW))}  ${theme.fg(color, padRight("█".repeat(filled), barW))}  ${padLeft(b.total, tokW)}  ${muted(padLeft(b.share, shareW))}  ${theme.fg(hitColor(b.hitLevel), padLeft(b.hit, hitW))}${dim(" ›")}`,
+			);
 		}
 	}
+	out.push("");
+	out.push(dim(` ${v.footer}`));
+	for (const note of v.notes) out.push(dim(` · ${note}`));
 	return out;
 }
 
@@ -176,17 +244,8 @@ async function showReport(args: string, ctx: ExtensionCommandContext): Promise<v
 			tui.requestRender();
 		};
 
-		const selectorLine = () => {
-			if (providers.length === 0) return theme.fg("dim", " Provider: (none)");
-			const tabs = providers.map((p) => {
-				const text = `${p.id} ${fmtTokens(p.total)}`;
-				return p.id === selected ? theme.fg("accent", theme.bold(`[${text}]`)) : theme.fg("muted", ` ${text} `);
-			});
-			return ` Provider: ${tabs.join(" ")}`;
-		};
-
 		const controlsLine = () =>
-			` ${theme.fg("accent", theme.bold("[ p / ← → ] Switch provider"))}   ${theme.fg("accent", theme.bold("[ r ] Refresh"))}   ${theme.fg("dim", "[ Enter/Esc ] Close")}`;
+			` ${theme.fg("accent", theme.bold("p/←→"))} ${theme.fg("muted", "provider")}   ${theme.fg("accent", theme.bold("r"))} ${theme.fg("muted", "refresh")}   ${theme.fg("dim", "enter/esc close")}`;
 
 		return {
 			render: (width: number) => {
@@ -197,7 +256,6 @@ async function showReport(args: string, ctx: ExtensionCommandContext): Promise<v
 				else out.push(theme.fg("dim", " (no usage found)"));
 				if (busy && report) out.push(theme.fg("dim", " Refreshing…"));
 				if (error) out.push(theme.fg("error", ` ${error}`));
-				out.push(selectorLine());
 				out.push(controlsLine());
 				return out.map((line) => truncateToWidth(line, width));
 			},
