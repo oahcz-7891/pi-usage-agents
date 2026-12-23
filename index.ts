@@ -108,12 +108,14 @@ function renderThemed(report: Report, theme: ExtensionCommandContext["ui"]["them
 		const idW = Math.max(14, ...v.providers.map((p) => p.id.length));
 		const tokW = Math.max(8, ...v.providers.map((p) => p.total.length));
 		const shareW = Math.max(6, ...v.providers.map((p) => p.share.length));
-		out.push(`   ${dim(padRight("PROVIDER", idW))}  ${dim(padLeft("TOKENS", tokW))}  ${dim(padLeft("SHARE", shareW))}  ${dim(padLeft("CACHE", 6))}`);
+		const pCostW = Math.max(8, ...v.providers.map((p) => p.cost.length));
+		out.push(`   ${dim(padRight("PROVIDER", idW))}  ${dim(padLeft("TOKENS", tokW))}  ${dim(padLeft("SHARE", shareW))}  ${dim(padLeft("COST", pCostW))}  ${dim(padLeft("CACHE", 6))}`);
 		for (const p of v.providers) {
 			const prefix = p.active ? theme.fg("accent", theme.bold("▸")) : " ";
 			const name = p.active ? theme.fg("accent", theme.bold(padRight(p.id, idW))) : muted(padRight(p.id, idW));
 			const hit = theme.fg(hitColor(p.hitLevel), padLeft(p.hit, 6));
-			out.push(` ${prefix} ${name}  ${padLeft(p.total, tokW)}  ${muted(padLeft(p.share, shareW))}  ${hit}`);
+			const cost = p.cost === "—" ? dim(padLeft(p.cost, pCostW)) : theme.fg("success", padLeft(p.cost, pCostW));
+			out.push(` ${prefix} ${name}  ${padLeft(p.total, tokW)}  ${muted(padLeft(p.share, shareW))}  ${cost}  ${hit}`);
 		}
 		out.push("");
 	}
@@ -148,16 +150,18 @@ function renderThemed(report: Report, theme: ExtensionCommandContext["ui"]["them
 		const tagW = Math.min(22, Math.max(6, ...v.breakdown.map((b) => b.tag.length)));
 		const tokW = Math.max(8, ...v.breakdown.map((b) => b.total.length));
 		const shareW = Math.max(5, ...v.breakdown.map((b) => b.share.length));
+		const bCostW = Math.max(8, ...v.breakdown.map((b) => b.cost.length));
 		const hitW = 6;
 		const barW = 12;
 		out.push(
-			` ${dim(padLeft("#", 2))}  ${dim(padRight("MODEL", modelW))} ${dim(padRight("", tagW))}  ${padRight("", barW)}  ${dim(padLeft("TOKENS", tokW))}  ${dim(padLeft("SHARE", shareW))}  ${dim(padLeft("CACHE", hitW))}`,
+			` ${dim(padLeft("#", 2))}  ${dim(padRight("MODEL", modelW))} ${dim(padRight("", tagW))}  ${padRight("", barW)}  ${dim(padLeft("TOKENS", tokW))}  ${dim(padLeft("SHARE", shareW))}  ${dim(padLeft("COST", bCostW))}  ${dim(padLeft("CACHE", hitW))}`,
 		);
 		for (const b of v.breakdown) {
 			const color = palette[(b.rank - 1) % palette.length];
 			const filled = b.bar > 0 ? Math.max(1, Math.round(b.bar * barW)) : 0;
+			const cost = b.cost === "—" ? dim(padLeft(b.cost, bCostW)) : theme.fg("success", padLeft(b.cost, bCostW));
 			out.push(
-				` ${dim(padLeft(String(b.rank), 2))}  ${theme.fg(color, "●")} ${padRight(clip(b.model, modelW), modelW)} ${dim(padRight(clip(b.tag, tagW), tagW))}  ${theme.fg(color, padRight("█".repeat(filled), barW))}  ${padLeft(b.total, tokW)}  ${muted(padLeft(b.share, shareW))}  ${theme.fg(hitColor(b.hitLevel), padLeft(b.hit, hitW))}`,
+				` ${dim(padLeft(String(b.rank), 2))}  ${theme.fg(color, "●")} ${padRight(clip(b.model, modelW), modelW)} ${dim(padRight(clip(b.tag, tagW), tagW))}  ${theme.fg(color, padRight("█".repeat(filled), barW))}  ${padLeft(b.total, tokW)}  ${muted(padLeft(b.share, shareW))}  ${cost}  ${theme.fg(hitColor(b.hitLevel), padLeft(b.hit, hitW))}`,
 			);
 		}
 	}

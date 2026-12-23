@@ -1,6 +1,7 @@
-/** 聚合与呈现（只统计 token，不算钱）。 */
+/** 聚合与呈现（token 统计 + 按官网人民币单价估算金额）。 */
 import { SOURCES } from "./sources.ts";
 import type { SessionContext, Usage } from "./sources.ts";
+import { estimateCost } from "./pricing.ts";
 import { dayLabel } from "./range.ts";
 import type { Range } from "./range.ts";
 
@@ -19,6 +20,8 @@ export interface Cell extends Tokens {
 	model: string;
 	total: number;
 	calls: number;
+	/** 估算金额（元）；该模型未计价时为 undefined */
+	cost?: number;
 }
 
 export interface AgentGroup extends Tokens {
@@ -38,6 +41,8 @@ export interface ProviderSummary extends Tokens {
 	id: string;
 	total: number;
 	calls: number;
+	/** 估算金额（元）；没有已计价调用时为 undefined */
+	cost?: number;
 }
 
 export interface Report extends Tokens {
@@ -46,6 +51,8 @@ export interface Report extends Tokens {
 	groups: AgentGroup[];
 	total: number;
 	calls: number;
+	/** 估算金额（元）；全部未计价时为 undefined */
+	cost?: number;
 	files: number;
 	notes: string[];
 	/** 全部供应商汇总（首项 all），供 Providers 表展示，与当前筛选无关 */
@@ -137,6 +144,8 @@ function reportForUsage(range: Range, scan: ScanResult, provider: string): Repor
 		cell.cacheWrite += u.cacheWrite;
 		cell.total += totalOf(u);
 		cell.calls += 1;
+		const cost = estimateCost(u);
+		if (cost !== undefined) cell.cost = (cell.cost ?? 0) + cost;
 	}
 
 	const groups = new Map<string, AgentGroup>();
@@ -179,6 +188,7 @@ function reportForUsage(range: Range, scan: ScanResult, provider: string): Repor
 		report.total += g.total;
 		report.calls += g.calls;
 	}
+	for (const cell of cells.values()) if (cell.cost !== undefined) report.cost = (report.cost ?? 0) + cell.cost;
 	return report;
 }
 
@@ -194,6 +204,7 @@ export function summarizeProviders(usage: Usage[]): ProviderSummary[] {
 			p = { id: u.provider, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, calls: 0 };
 			map.set(u.provider, p);
 		}
+		const cost = estimateCost(u);
 		for (const s of [p, all]) {
 			s.input += u.input;
 			s.output += u.output;
@@ -201,6 +212,7 @@ export function summarizeProviders(usage: Usage[]): ProviderSummary[] {
 			s.cacheWrite += u.cacheWrite;
 			s.total += total;
 			s.calls += 1;
+			if (cost !== undefined) s.cost = (s.cost ?? 0) + cost;
 		}
 	}
 	const list = [...map.values()].sort((a, b) => b.total - a.total || a.id.localeCompare(b.id));
@@ -251,6 +263,12 @@ export function hitRate(input: number, cacheRead: number, cacheWrite: number): s
 	return `${((cacheRead / denom) * 100).toFixed(1)}%`;
 }
 
+/** 金额（元）；undefined 显示为 —。 */
+export function fmtCost(n: number | undefined): string {
+	if (n === undefined || !Number.isFinite(n)) return "—";
+	return `¥${n.toFixed(2)}`;
+}
+
 export interface FormatOptions {
 	verbose?: boolean;
 }
@@ -266,6 +284,7 @@ export interface ProviderRow {
 	id: string;
 	total: string;
 	share: string;
+	cost: string;
 	hit: string;
 	hitLevel: HitLevel;
 	active: boolean;
@@ -284,6 +303,7 @@ export interface BreakdownRow {
 	tag: string;
 	total: string;
 	share: string;
+	cost: string;
 	hit: string;
 	hitLevel: HitLevel;
 	bar: number;
@@ -324,6 +344,7 @@ export function buildReportView(r: Report, opts: FormatOptions = {}): ReportView
 		{ label: "Cached input", value: fmtTokens(r.cacheRead) },
 		{ label: "Uncached input", value: fmtTokens(r.input) },
 		{ label: "Output", value: fmtTokens(r.output) },
+		{ label: "Cost (RMB · peak)", value: fmtCost(r.cost) },
 	];
 
 	const summaries = r.providers ?? [];
@@ -332,6 +353,7 @@ export function buildReportView(r: Report, opts: FormatOptions = {}): ReportView
 		id: p.id,
 		total: fmtTokens(p.total),
 		share: p.id === ALL_PROVIDERS ? "100%" : pct(p.total, overall),
+		cost: fmtCost(p.cost),
 		hit: hitRate(p.input, p.cacheRead, p.cacheWrite),
 		hitLevel: hitLevelOf(p.input, p.cacheRead, p.cacheWrite),
 		active: p.id === r.provider,
@@ -353,6 +375,7 @@ export function buildReportView(r: Report, opts: FormatOptions = {}): ReportView
 		tag: includeAll ? `${c.agent} · ${c.provider}` : c.agent,
 		total: fmtTokens(c.total),
 		share: pct(c.total, r.total),
+		cost: fmtCost(c.cost),
 		hit: hitRate(c.input, c.cacheRead, c.cacheWrite),
 		hitLevel: hitLevelOf(c.input, c.cacheRead, c.cacheWrite),
 		bar: max ? c.total / max : 0,
@@ -367,7 +390,9 @@ export function buildReportView(r: Report, opts: FormatOptions = {}): ReportView
 		types,
 		breakdown,
 		footer: `${r.files} file(s), ${r.calls} calls`,
-		notes: opts.verbose ? r.notes : [],
+		notes: opts.verbose
+			? [...r.notes, "金额：按官网人民币单价估算（deepseek-flash 高峰价 / glm-5.3 / kimi-k3.1-pro，未计价模型显示 —）"]
+			: [],
 		empty: r.groups.length === 0,
 	};
 }
@@ -401,10 +426,11 @@ export function formatPlain(r: Report, opts: FormatOptions = {}): string {
 
 	if (v.providers.length > 0) {
 		lines.push(" Providers");
+		const costW = Math.max(9, ...v.providers.map((p) => p.cost.length));
 		for (const p of v.providers) {
 			const mark = p.active ? "▸" : " ";
 			lines.push(
-				` ${mark} ${p.id.padEnd(14)} ${padLeft(p.total, 8)}  ${padLeft(p.share, 6)}  ${padLeft(p.hit, 6)}`,
+				` ${mark} ${p.id.padEnd(14)} ${padLeft(p.total, 8)}  ${padLeft(p.share, 6)}  ${padLeft(p.cost, costW)}  ${padLeft(p.hit, 6)}`,
 			);
 		}
 		lines.push("");
@@ -424,13 +450,14 @@ export function formatPlain(r: Report, opts: FormatOptions = {}): string {
 		const tagW = Math.min(22, Math.max(6, ...v.breakdown.map((b) => b.tag.length)));
 		const tokW = Math.max(8, ...v.breakdown.map((b) => b.total.length));
 		const shareW = Math.max(5, ...v.breakdown.map((b) => b.share.length));
+		const costW = Math.max(8, ...v.breakdown.map((b) => b.cost.length));
 		const hitW = 6;
 		const barW = 12;
-		lines.push(` ${padLeft("#", 2)}  ${padRight("MODEL", modelW)} ${padRight("", tagW)}  ${padRight("", barW)}  ${padLeft("TOKENS", tokW)}  ${padLeft("SHARE", shareW)}  ${padLeft("CACHE", hitW)}`);
+		lines.push(` ${padLeft("#", 2)}  ${padRight("MODEL", modelW)} ${padRight("", tagW)}  ${padRight("", barW)}  ${padLeft("TOKENS", tokW)}  ${padLeft("SHARE", shareW)}  ${padLeft("COST", costW)}  ${padLeft("CACHE", hitW)}`);
 		for (const b of v.breakdown) {
 			const filled = b.bar > 0 ? Math.max(1, Math.round(b.bar * barW)) : 0;
 			lines.push(
-				` ${padLeft(String(b.rank), 2)}  ${padRight(clip(b.model, modelW), modelW)} ${padRight(clip(b.tag, tagW), tagW)}  ${padRight("█".repeat(filled), barW)}  ${padLeft(b.total, tokW)}  ${padLeft(b.share, shareW)}  ${padLeft(b.hit, hitW)}`,
+				` ${padLeft(String(b.rank), 2)}  ${padRight(clip(b.model, modelW), modelW)} ${padRight(clip(b.tag, tagW), tagW)}  ${padRight("█".repeat(filled), barW)}  ${padLeft(b.total, tokW)}  ${padLeft(b.share, shareW)}  ${padLeft(b.cost, costW)}  ${padLeft(b.hit, hitW)}`,
 			);
 		}
 	}

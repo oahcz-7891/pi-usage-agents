@@ -33,4 +33,6 @@ all 汇总里同一模型来自多个供应商时，模型名后标 `[provider]`
 
 session 范围只扫当前 pi 会话文件及其子代理会话目录 `<sessionFile 所在目录>/<sessionId>/`（不含 opencode/qoder/codex）。
 
-统计口径：`input / output / cacheRead / cacheWrite / total`；opencode 的 reasoning 并入 output，pi / codex 的 reasoning 已含在 output 中；codex 的 `input_tokens` 含缓存，记为 `input = input_tokens − cached_input_tokens` 与其余 agent 一致。不含费用。
+统计口径：`input / output / cacheRead / cacheWrite / total`；opencode 的 reasoning 并入 output，pi / codex 的 reasoning 已含在 output 中；codex 的 `input_tokens` 含缓存，记为 `input = input_tokens − cached_input_tokens` 与其余 agent 一致。
+
+金额：按官网人民币单价估算（元/百万 tokens），只计 3 个主模型——`deepseek-flash`（含后缀变体，按高峰价 2/8/0.04）、`glm-5.3`（8/28/2）、`kimi-k3.1-pro`（13/68/1.3，缓存写入不计），未计价模型显示 `—`；见 `lib/pricing.ts`。
